@@ -1,0 +1,663 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Chess Engine</title>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+  <style>
+    body {
+      font-family: sans-serif;
+      text-align: center;
+      background: #f4f4f4;
+    }
+
+    h1 {
+      margin-top: 25px;
+    }
+
+    #status {
+      font-size: 18px;
+      height: 24px;
+      margin-bottom: 15px;
+    }
+
+    /* Board and captured pieces layout */
+    .game-container {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 30px;
+      margin: 20px auto;
+    }
+
+    /* Chessboard */
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 60px);
+      width: 480px;
+      border: 2px solid #333;
+      flex-shrink: 0;
+    }
+
+    .sq {
+      width: 60px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 42px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .light {
+      background: #f0d9b5;
+    }
+
+    .dark {
+      background: #b58863;
+    }
+
+    .selected {
+      background: #f6f669;
+    }
+
+    .target {
+      background: #9fd89f;
+    }
+
+    /* Hint highlighting */
+    .hint-from {
+      background: #f7dc6f !important;
+    }
+
+    .hint-to {
+      background: #82e0aa !important;
+    }
+
+    /* Captured pieces panel */
+    .captured-container {
+      width: 190px;
+      min-height: 250px;
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      padding: 15px;
+      text-align: left;
+      box-sizing: border-box;
+    }
+
+    .captured-container h3 {
+      text-align: center;
+      margin-top: 5px;
+    }
+
+    .captured-container h4 {
+      margin-bottom: 8px;
+    }
+
+    .captured-pieces {
+      min-height: 45px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      font-size: 32px;
+      margin-bottom: 20px;
+    }
+
+    /* Buttons */
+    .controls {
+      margin-top: 20px;
+    }
+
+    .controls button {
+      font-size: 16px;
+      padding: 8px 16px;
+      margin: 0 4px;
+      cursor: pointer;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+    }
+
+    .controls button:hover {
+      background: #ddd;
+    }
+
+    /* Hint message */
+    #hintStatus {
+      margin-top: 12px;
+      font-size: 16px;
+      color: #333;
+      min-height: 24px;
+    }
+
+    /* Smaller screens */
+    @media (max-width: 750px) {
+      .game-container {
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .captured-container {
+        width: 480px;
+        max-width: 95vw;
+      }
+
+      #board {
+        transform: scale(0.85);
+        transform-origin: top center;
+        margin-bottom: -72px;
+      }
+    }
+
+  </style>
+</head>
+
+<body>
+
+  <h1>Chess Engine</h1>
+
+  <div id="status"></div>
+
+  <div class="game-container">
+
+    <!-- Chessboard -->
+    <div id="board"></div>
+
+    <!-- Captured pieces -->
+    <div class="captured-container">
+
+      <h3>Captured Pieces</h3>
+
+      <div>
+        <h4>White captured</h4>
+        <div id="whiteCaptured" class="captured-pieces"></div>
+      </div>
+
+      <hr>
+
+      <div>
+        <h4>Black captured</h4>
+        <div id="blackCaptured" class="captured-pieces"></div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <!-- Game controls -->
+  <div class="controls">
+
+    <button id="hintBtn">Hint</button>
+
+    <button id="undoBtn">Undo</button>
+
+    <button id="restartBtn">Restart</button>
+
+    <button id="quitBtn">Quit (resign)</button>
+
+  </div>
+
+  <div id="hintStatus"></div>
+
+
+  <script>
+
+    // Create chess game
+    const game = new Chess();
+
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+
+    const whiteCapturedEl = document.getElementById("whiteCaptured");
+    const blackCapturedEl = document.getElementById("blackCaptured");
+
+    const hintStatus = document.getElementById("hintStatus");
+
+
+    // Chess piece symbols
+    const SYMBOLS = {
+      wk: "♔", wq: "♕", wr: "♖", wb: "♗", wn: "♘", wp: "♙",
+      bk: "♚", bq: "♛", br: "♜", bb: "♝", bn: "♞", bp: "♟"
+    };
+
+
+    // Game variables
+    let selected = null;
+    let targets = [];
+
+    let thinking = false;
+    let hinting = false;
+    let resigned = false;
+
+    let hintMove = null;
+
+    let gameId = 0;
+
+
+    // Draw chessboard
+    function drawBoard() {
+
+      boardEl.innerHTML = "";
+
+      const position = game.board();
+
+      for (let r = 0; r < 8; r++) {
+
+        for (let c = 0; c < 8; c++) {
+
+          const square = "abcdefgh"[c] + (8 - r);
+
+          const div = document.createElement("div");
+
+          div.className = "sq " +
+            ((r + c) % 2 === 0 ? "light" : "dark");
+
+
+          // Selected square
+          if (square === selected) {
+            div.classList.add("selected");
+          }
+
+
+          // Legal move targets
+          if (targets.includes(square)) {
+            div.classList.add("target");
+          }
+
+
+          // Hint highlighting
+          if (hintMove) {
+
+            if (square === hintMove.slice(0, 2)) {
+              div.classList.add("hint-from");
+            }
+
+            if (square === hintMove.slice(2, 4)) {
+              div.classList.add("hint-to");
+            }
+
+          }
+
+
+          // Display piece
+          const piece = position[r][c];
+
+          if (piece) {
+            div.textContent = SYMBOLS[piece.color + piece.type];
+          }
+
+
+          div.addEventListener("click", () => onSquareClick(square));
+
+          boardEl.appendChild(div);
+
+        }
+      }
+
+      updateStatus();
+      updateCapturedPieces();
+
+    }
+
+
+    // Display captured pieces
+    function updateCapturedPieces() {
+
+      const history = game.history({ verbose: true });
+
+      let whiteCaptured = [];
+      let blackCaptured = [];
+
+      history.forEach(move => {
+
+        if (move.captured) {
+
+          const capturedColour = move.color === "w" ? "b" : "w";
+
+          const symbol = SYMBOLS[capturedColour + move.captured];
+
+          if (move.color === "w") {
+            whiteCaptured.push(symbol);
+          } else {
+            blackCaptured.push(symbol);
+          }
+
+        }
+
+      });
+
+      whiteCapturedEl.textContent = whiteCaptured.join(" ");
+      blackCapturedEl.textContent = blackCaptured.join(" ");
+
+    }
+
+
+    // Handle clicking chess squares
+    function onSquareClick(square) {
+
+      if (thinking || hinting || resigned ||
+          game.game_over() || game.turn() !== "w") {
+        return;
+      }
+
+
+      // Move selected piece
+      if (selected && targets.includes(square)) {
+
+        hintMove = null;
+        hintStatus.textContent = "";
+
+        game.move({
+          from: selected,
+          to: square,
+          promotion: "q"
+        });
+
+        selected = null;
+        targets = [];
+
+        drawBoard();
+
+        engineMove();
+
+        return;
+
+      }
+
+
+      // Select a piece
+      const moves = game.moves({
+        square: square,
+        verbose: true
+      });
+
+
+      if (moves.length > 0) {
+
+        selected = square;
+        targets = moves.map((m) => m.to);
+
+      } else {
+
+        selected = null;
+        targets = [];
+
+      }
+
+      drawBoard();
+
+    }
+
+
+    // Ask Python engine for its move
+    async function engineMove() {
+
+      if (game.game_over()) return;
+
+      const myGame = gameId;
+
+      thinking = true;
+
+      statusEl.textContent = "Engine is thinking...";
+
+      try {
+
+        const res = await fetch("http://127.0.0.1:8000/move", {
+
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json"
+          },
+
+          body: JSON.stringify({
+            fen: game.fen(),
+            depth: 3
+          })
+
+        });
+
+        if (!res.ok) {
+          throw new Error("Engine request failed");
+        }
+
+        const data = await res.json();
+
+        if (myGame !== gameId) return;
+
+        if (data.move) {
+
+          game.move({
+            from: data.move.slice(0, 2),
+            to: data.move.slice(2, 4),
+            promotion: data.move[4] || "q"
+          });
+
+        }
+
+      } catch (err) {
+
+        if (myGame !== gameId) return;
+
+        statusEl.textContent =
+          "Can't reach the engine. Is the server running?";
+
+        thinking = false;
+
+        return;
+
+      }
+
+      thinking = false;
+
+      drawBoard();
+
+    }
+
+
+    // Get hint from Python engine
+    async function getHint() {
+
+      if (thinking || hinting || resigned || game.game_over()) {
+        return;
+      }
+
+      if (game.turn() !== "w") {
+
+        hintStatus.textContent = "Wait for your turn!";
+
+        return;
+
+      }
+
+      const myGame = gameId;
+
+      hinting = true;
+
+      hintStatus.textContent = "Finding the best move...";
+
+      try {
+
+        const res = await fetch("http://127.0.0.1:8000/hint", {
+
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json"
+          },
+
+          body: JSON.stringify({
+            fen: game.fen(),
+            depth: 3
+          })
+
+        });
+
+        if (!res.ok) {
+          throw new Error("Hint request failed");
+        }
+
+        const data = await res.json();
+
+        if (myGame !== gameId) return;
+
+        if (data.move) {
+
+          hintMove = data.move;
+
+          const from = data.move.slice(0, 2);
+          const to = data.move.slice(2, 4);
+
+          hintStatus.textContent =
+            "Hint: Move your piece from " + from + " to " + to;
+
+          drawBoard();
+
+        } else {
+
+          hintStatus.textContent = "No hint available.";
+
+        }
+
+      } catch (err) {
+
+        if (myGame !== gameId) return;
+
+        hintStatus.textContent =
+          "Couldn't get a hint. Check your Python server.";
+
+      }
+
+      hinting = false;
+
+    }
+
+
+    // Undo moves
+    function undoMove() {
+
+      if (thinking || hinting || resigned) return;
+
+      if (game.history().length === 0) return;
+
+      if (game.turn() === "w" && game.history().length >= 2) {
+
+        game.undo();
+        game.undo();
+
+      } else {
+
+        game.undo();
+
+      }
+
+      selected = null;
+      targets = [];
+
+      hintMove = null;
+      hintStatus.textContent = "";
+
+      drawBoard();
+
+    }
+
+
+    // Restart game
+    function restartGame() {
+
+      gameId++;
+
+      game.reset();
+
+      selected = null;
+      targets = [];
+
+      thinking = false;
+      hinting = false;
+      resigned = false;
+
+      hintMove = null;
+      hintStatus.textContent = "";
+
+      drawBoard();
+
+    }
+
+
+    // Quit game
+    function quitGame() {
+
+      if (resigned || game.game_over()) return;
+
+      gameId++;
+
+      thinking = false;
+      hinting = false;
+      resigned = true;
+
+      selected = null;
+      targets = [];
+
+      hintMove = null;
+      hintStatus.textContent = "";
+
+      drawBoard();
+
+    }
+
+
+    // Update game status
+    function updateStatus() {
+
+      if (resigned) {
+
+        statusEl.textContent =
+          "You resigned. Engine wins. Press Restart to play again.";
+
+      } else if (game.in_checkmate()) {
+
+        statusEl.textContent =
+          (game.turn() === "w" ? "Black" : "White") +
+          " wins by checkmate!";
+
+      } else if (game.in_draw()) {
+
+        statusEl.textContent = "Draw";
+
+      } else {
+
+        statusEl.textContent =
+          (game.turn() === "w" ? "White" : "Black") +
+          " to move" +
+          (game.in_check() ? " (check!)" : "");
+
+      }
+
+    }
+
+
+    // Button events
+    document.getElementById("hintBtn")
+      .addEventListener("click", getHint);
+
+    document.getElementById("undoBtn")
+      .addEventListener("click", undoMove);
+
+    document.getElementById("restartBtn")
+      .addEventListener("click", restartGame);
+
+    document.getElementById("quitBtn")
+      .addEventListener("click", quitGame);
+
+
+    // Start game
+    drawBoard();
+
+  </script>
+
+</body>
+</html>
